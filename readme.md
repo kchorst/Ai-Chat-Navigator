@@ -1,4 +1,9 @@
 # AI Chat Navigator
+Problem: Multi-platform AI research fragments across tabs without a unified local history or clean distillation path.
+
+Architecture: Manifest V3 Chrome side-panel extension with local merge-on-save caching, new-tab prompt prefill, and two-tier chat distillation.
+
+Metric: Zero cloud lock-in or manual copy-pasting across Claude, Gemini, and Perplexity sessions.
 
 ## ⚖️ License: Non-Commercial Use Only
 
