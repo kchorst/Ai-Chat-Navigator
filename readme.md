@@ -4,6 +4,8 @@ You remember a useful conversation—but was it in Claude, Gemini, ChatGPT, or
 somewhere else? As histories grow across multiple AI services, finding where you
 left off can mean opening several sites and searching each one.
 
+![AI Chat Navigator side panel showing sample conversations](https://kchorst.github.io/media/ai-chat-navigator-v15.png)
+
 ## What is it?
 
 AI Chat Navigator (CN) is a Chrome extension that brings an index of your AI
