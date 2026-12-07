@@ -1,27 +1,66 @@
 # AI Chat Navigator
 
-Manifest V3 Chrome side panel for finding conversations, preparing distillation prompts,
-exporting an index, and cautiously managing chat history. Version 15.0.0 is a **preview**.
-History display has been checked by the user; authenticated
-transcript, prompt injection, Copilot, and deletion flows still need verification.
+You remember a useful conversation—but was it in Claude, Gemini, ChatGPT, or
+somewhere else? As histories grow across multiple AI services, finding where you
+left off can mean opening several sites and searching each one.
 
-## Platform coverage
+## What is it?
 
-The existing Claude, Gemini and Perplexity indexers are retained. ChatGPT has a new
-session-backed history indexer, sidebar fallback and transcript reader. Copilot has an experimental link-based
-adapter; its history may not appear, especially when
-the site uses virtualized lists, buttons instead of links, or closed Shadow DOM.
-Copilot's history, transcript and deletion are not verified. The current Copilot
-adapter does not implement button-only history navigation or transcript extraction.
+AI Chat Navigator (CN) is a Chrome extension that brings an index of your AI
+conversations into one browser side panel. Find a conversation, open it on its
+original service, and pick up where you left off. The index is stored locally in
+your browser; CN does not move your chats between services.
 
-The existing transcript readers support Claude, Gemini and Perplexity; ChatGPT is
-new and unverified. Quick Distill opens the selected conversation, reads the visible
-transcript, and prepares a prompt in a new tab; the user must send it. Deep Dive
-injects a follow-up prompt. Selectors can break when a provider changes its site.
+## Who is it for?
+
+CN is for people who use more than one AI chat service and want an easier way to
+find, revisit, and organize conversations. It's also for anyone who wants to
+clone the source and experiment with a local browser extension.
+
+## What does it do?
+
+- **Find and open chats:** Search cached titles, site names, or URLs; filter by
+  service; sort the list; and open a conversation on its original site.
+- **Follow your active service — new in v15:** The panel switches its filter when
+  you move to a supported AI tab. You can also choose a service or All manually.
+- **Select and manage chats — new in v15:** Select individual chats or a range,
+  review a deletion queue, and stop it. Bulk deletion is experimental; back up
+  important chats and verify the results on the provider site.
+- **Export a digest — new in v15:** Export all, filtered, or selected chats as a
+  printable HTML view, Markdown, or plain text. Optionally include short
+  transcript excerpts where supported.
+- **Quick Distill and Deep Dive:** Prepare a summary prompt from a selected
+  conversation, then prepare a follow-up prompt for deeper analysis. You review
+  and send the prompts yourself.
+- **Keep the panel compact — new in v15:** Provider icons identify services,
+  while management and export options stay tucked away until needed.
+
+## Supported services
+
+| Service | History | Transcript for distillation and excerpts |
+| --- | --- | --- |
+| Claude | Supported | Supported |
+| Gemini | Supported | Supported |
+| Perplexity | Supported | Supported |
+| ChatGPT | New in v15 | New in v15; needs further signed-in testing |
+| Microsoft Copilot | New in v15; experimental | Not supported |
+
+Version 15.0.0 is a **preview**. Histories can be incomplete, especially when a
+sidebar is closed or a provider loads only part of its list. Copilot uses an
+experimental link-based history adapter and may not work with button-only or
+closed Shadow DOM histories. Copilot's signed-in behavior has not been
+independently verified. Transcript extraction, prompt injection, and bulk
+deletion still need further signed-in testing. Provider changes can break these
+features; see [Privacy and limitations](#privacy-and-limitations) below.
 
 ## Installation
 
-1. Download or clone this repository.
+1. Download or clone this repository:
+
+   ```sh
+   git clone https://github.com/kchorst/Ai-Chat-Navigator.git
+   ```
+
 2. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked**.
 3. Select the repository folder, open the side panel, and visit a supported service
    while signed in. Reload the extension after updating its files.
@@ -88,7 +127,7 @@ and excerpts; exported files remain wherever you saved them.
 
 Lists may be incomplete while history is collapsed or virtualized. Pin verification
 and selectors vary by provider. Copilot's specified URL redirected to a sign-in
-page during testing, so no signed-in Copilot behavior was verified. No browser
+page during independent testing, so its signed-in behavior was not verified there. No browser
 service can be assumed to remain compatible after its UI changes.
 For Gemini and Perplexity, visible history is merged with locally cached entries so
 scrolling a virtualized list does not discard older chats. Partial Claude or ChatGPT
