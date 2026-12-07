@@ -1,232 +1,121 @@
 # AI Chat Navigator
-- **Problem:** AI conversations are scattered across separate platform histories.
-- **Architecture:** A Manifest V3 side panel indexes chats in local browser storage and offers navigation and distillation tools.
-- **Verified scope:** The [manifest](manifest.json) targets 3 platforms; transcript extraction is supported for Claude and Gemini, not Perplexity.
 
-## ⚖️ License: Non-Commercial Use Only
-
-This repository contains source-available code and utilities strictly governed by the **PolyForm Noncommercial License 1.0.0**.
-
-* **Allowed:** Free for personal experimentation, individual learning, testing, and academic research.
-* **Prohibited:** Commercial use, corporate deployment, resale, or monetization of this software in a business environment is strictly forbidden.
-
-For the full binding legal text, please see the accompanying [LICENSE.md](LICENSE.md) file.
-
----
-
-**AI Chat Navigator** is a Chrome extension that gives you a unified, persistent side panel for **Claude**, **Gemini**, and **Perplexity**.
-
-It solves the fragmentation problem: your conversations live across multiple AI platforms with no shared history, no unified search, and no consistent way to extract or reuse content.
-
-This extension provides a single interface where you can:
-
-* **List** all chats across platforms
-* **Search** your history
-* **Open** any conversation instantly
-* **Extract** clean transcripts (Claude + Gemini)
-* **Inject** prompts for Distill / Deep Dive workflows
-* **Diagnose** composer/transcript availability
-
-Everything runs locally in your browser. No servers, no external APIs.
-
----
-
-## Features
-
-### Cross‑Platform Chat Index
-
-* Auto‑scrapes chat lists from Claude, Gemini, Perplexity
-* De‑duplicates entries
-* Stores results in `chrome.storage.local`
-* Auto‑refreshes via DOM observers
-
-### Unified Navigation
-
-* Click any chat to open it
-* Reuses existing tabs when possible
-* Creates a new tab otherwise
-
-### Transcript Extraction (Claude + Gemini)
-
-* Reads all message turns in DOM order
-* Normalizes whitespace
-* Outputs clean `Human:` / `Assistant:` format
-
-### Prompt Injection
-
-* Locates the active composer
-* Inserts text using native setters or `execCommand("insertText")`
-* Supports delayed injection via `pending_distill`
-
-### Diagnostics
-
-* Platform detection
-* Composer presence
-* Transcript turn count
-* Current URL
-
----
-
-## How to Use It
-
-### 1. Open the Side Panel
-
-Click the **AI Chat Navigator** toolbar icon.
-
-A persistent side panel opens for the current window.
-
-### 2. Load Chat Histories
-
-Visit any supported platform:
-
-* Claude
-* Gemini
-* Perplexity
-
-The extension automatically:
-
-* Scrapes the chat list
-* De‑duplicates entries
-* Stores them under `chats_<site>`
-* Refreshes when the DOM changes
-
-You can also trigger a manual refresh from the panel.
-
-### 3. Navigate to Any Chat
-
-Click a chat entry:
-
-* If the chat is already open, the extension switches to that tab
-* Otherwise, it opens a new tab at the correct URL
-
-### 4. Extract a Transcript (Claude + Gemini)
-
-Open a chat → click **Transcript** in the panel.
-
-The extension returns:
-
-* `ok`
-* `transcript`
-* `turnCount`
-
-If the platform doesn’t support transcript extraction, the panel reports it.
-
-### 5. Inject a Prompt (Distill / Deep Dive)
-
-Enter a prompt in the panel → click **Inject**.
-
-The extension:
-
-* Locates the composer
-* Inserts the text
-* Triggers the platform’s input events
-
-If the composer isn’t ready yet, the extension stores a `pending_distill` entry and injects automatically once the page loads.
-
-### 6. Run Diagnostics
-
-Click **Diagnostics** to verify:
-
-* Platform detection
-* Composer availability
-* Transcript turn count
-* Current URL
-
-Useful when a platform UI update breaks selectors.
-
----
-
-## Troubleshooting
-
-### Chat list is empty
-
-* The platform may not have loaded its sidebar yet
-* Wait a few seconds; the DOM observer will re‑scrape
-* Try clicking the panel’s refresh button
-* Ensure you’re logged in on the platform
-
-### Transcript extraction fails
-
-* Only **Claude** and **Gemini** support transcripts
-* The platform may have changed its DOM selectors
-* The chat may not have fully loaded
-* Try scrolling to load older messages
-
-### Prompt injection doesn’t work
-
-* The composer may not be visible yet
-* The platform may have switched to a new editor component
-* Try clicking inside the composer once
-* Reload the page to trigger `pending_distill` injection
-
-### Diagnostics show `composerFound: false`
-
-* The composer is not present on the page
-* You may be on a non‑chat page
-* The platform UI may have changed
-
-### Perplexity transcript missing
-
-* Perplexity does not support transcript extraction in this version
-
----
-
-## Known Limitations
-
-* **Perplexity transcript extraction is not supported**
-* **Search UI is panel‑side only** (no global fuzzy search yet)
-* **Platform UI changes may break selectors**
-* **Claude API scraping may fail if the user has multiple orgs**
-* **Distill injection expires after 60 seconds** to avoid stale prompts
-* **No multi‑window shared state** beyond Chrome’s storage sync
-
----
-
-## Architecture Overview
-
-### `background.js`
-
-* Opens the side panel
-* Ensures content script presence (`AI_NAV_PING`)
-* Injects scripts when needed
-* Routes:
-* `OPEN_CHAT`
-* `SCRAPE_TAB`
-* `GET_TRANSCRIPT`
-* `DISTILL_INJECT`
-* `DIAGNOSTIC_TAB`
-
-
-
-### `content.js`
-
-Runs on Claude, Gemini, and Perplexity:
-
-* Auto‑scrapes chat lists
-* Extracts transcripts
-* Injects prompts
-* Observes DOM for updates
-* Routes messages back to the panel
-
-### `manifest.json`
-
-* MV3 service worker
-* Side panel integration
-* Host permissions for all supported platforms
-* Content script injected at `document_idle`
-
----
-
-## Installation (Developer Mode)
-
-1. Clone or download the repository
-2. Open **chrome://extensions**
-3. Enable **Developer mode**
-4. Click **Load unpacked**
-5. Select the project folder
-
----
+Manifest V3 Chrome side panel for finding conversations, preparing distillation prompts,
+exporting an index, and cautiously managing chat history. Version 15.0.0 is a **preview**.
+History display has been checked by the user; authenticated
+transcript, prompt injection, Copilot, and deletion flows still need verification.
+
+## Platform coverage
+
+The existing Claude, Gemini and Perplexity indexers are retained. ChatGPT has a new
+session-backed history indexer, sidebar fallback and transcript reader. Copilot has an experimental link-based
+adapter; its history may not appear, especially when
+the site uses virtualized lists, buttons instead of links, or closed Shadow DOM.
+Copilot's history, transcript and deletion are not verified. The current Copilot
+adapter does not implement button-only history navigation or transcript extraction.
+
+The existing transcript readers support Claude, Gemini and Perplexity; ChatGPT is
+new and unverified. Quick Distill opens the selected conversation, reads the visible
+transcript, and prepares a prompt in a new tab; the user must send it. Deep Dive
+injects a follow-up prompt. Selectors can break when a provider changes its site.
+
+## Installation
+
+1. Download or clone this repository.
+2. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked**.
+3. Select the repository folder, open the side panel, and visit a supported service
+   while signed in. Reload the extension after updating its files.
+
+Reload each provider tab too and open its history sidebar. The panel refreshes open
+sites on launch; use **Refresh** to retry after a sidebar has loaded.
+The refresh status reports whether any chats were found; when none are found, the
+previous cache is retained rather than mistaken for a successful update.
+
+## Using the panel
+
+Click rows or their checkboxes to select; Shift-click selects a visible range.
+**Select visible** respects the current filter and search. Double-click opens a chat;
+the most recently clicked chat is the target for Open and Quick Distill.
+The **Manage chats** and **Export digest** buttons open or close their options to
+leave more room for the conversation list.
+The site filter follows the active supported AI tab in the focused browser window.
+You can still choose a different site or **All** manually; it stays selected until
+you switch to another supported tab or window. Non-AI tabs leave the filter unchanged.
+
+For **Quick Distill**, select a supported chat, then review and send the prepared
+prompt in the new tab. After the response completes, **Deep Dive** prepares a
+follow-up prompt in that tab; review and send it yourself. Both depend on the
+provider's current page and may require the conversation to be fully loaded.
+
+## Deletion
+
+**Review deletion** shows the maximum count, platforms, and sample titles before
+confirmation. Pinned chats are protected unless **Include pinned** is checked.
+The queue runs one chat at a time, waits 500 ms between successful operations, and
+**Stop** stops before the next item once the current one finishes. It pauses on the
+first failure and reports what was not completed.
+
+Deletion is intentionally conservative and experimental: the extension requires one
+exact matching visible chat link, a uniquely identifiable menu, an explicit pin/unpin
+action, and a confirmation dialog containing the exact title. It confirms deletion
+only when these checks pass and reports success only after the row detaches. If the
+site does not expose those controls, or uses another language or virtualized rows,
+deletion may not work. A detached row is not definitive proof of server-side deletion.
+Verify results on the provider site. Do not rely on this preview for important chats;
+export or back them up first. Actual authenticated deletion has not been tested.
+
+## Digest export
+
+Choose **All cached**, **Filtered**, or **Selected**, then export a fast index to a
+printable view, Markdown, or plain text. The printable view can be printed/saved as
+PDF or downloaded as a standalone HTML file. The optional **Transcript excerpts**
+mode opens supported chats as needed and caches a short extract from the transcript
+locally. It is an extract, not an AI-generated summary; unavailable transcripts fall
+back to title-only entries. Dates may be scrape times rather than conversation dates.
+Printable reports remain available in their tab on reload and are normally discarded
+when the tab closes; save or print a report if you want to keep it.
+
+## Privacy and limitations
+
+The extension stores its index and excerpts in `chrome.storage.local` and does not
+send them to an extension-owned server or telemetry service. It accesses each
+provider's site using the signed-in browser session; the provider's own network
+requests and privacy policies still apply. The selected export can contain private
+conversation text; protect downloaded files accordingly.
+Printable report data is temporarily held in browser session storage and in the
+report tab's session storage. Removing the extension removes its locally stored index
+and excerpts; exported files remain wherever you saved them.
+
+Lists may be incomplete while history is collapsed or virtualized. Pin verification
+and selectors vary by provider. Copilot's specified URL redirected to a sign-in
+page during testing, so no signed-in Copilot behavior was verified. No browser
+service can be assumed to remain compatible after its UI changes.
+For Gemini and Perplexity, visible history is merged with locally cached entries so
+scrolling a virtualized list does not discard older chats. Partial Claude or ChatGPT
+API results and Copilot history are also merged with cached entries. Entries deleted
+on the provider or associated with another account may remain cached until cleared locally.
+ChatGPT's session token is used only for same-origin requests and is not stored.
+
+## Release readiness
+
+The manifest is set to 15.0.0. Before considering a stable release, test refresh and navigation with
+signed-in accounts, test Quick Distill and Deep Dive on each intended provider, and
+exercise deletion only with disposable chats (including pinned protection and Stop).
+Check exports for private content and all formats. Verify Copilot separately and
+retain its experimental label unless it is confirmed. Exclude local backups and
+test fixtures from any distribution package.
+
+## Tests
+
+Run `node --test tests\*.test.js` for
+focused simulated deletion guardrails, history refresh, tab cleanup, and panel behavior.
+These fixtures are not a substitute for testing on the provider sites with disposable
+conversations. The selection and export UI was also exercised with mocked Chrome
+APIs; no real conversations were deleted.
 
 ## License
 
-Licensed under the **PolyForm Noncommercial License 1.0.0**. For more information, please see the accompanying [LICENSE.md](LICENSE.md) file.
+Source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+Commercial use is not permitted under that license.
+Provider icons are from [Lobe Icons](https://github.com/lobehub/lobe-icons) under
+the MIT license; see [icons/LICENSE-lobe.txt](icons/LICENSE-lobe.txt).

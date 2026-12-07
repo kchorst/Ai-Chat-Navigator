@@ -3,11 +3,9 @@
 <head>
 <meta charset="UTF-8"/>
 <title>AI Chat Navigator</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 
 :root {
   --bg:          #0e0e13;
@@ -39,6 +37,7 @@ body {
   font-size: 14px;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
 }
 
 /* ═══ HEADER ═══════════════════════════════════════════ */
@@ -58,14 +57,7 @@ header {
   gap: 9px;
 }
 
-.logo {
-  width: 30px; height: 30px;
-  background: linear-gradient(135deg, #7c6af7, #a78bfa);
-  border-radius: 8px;
-  display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0;
-}
-.logo svg { width: 16px; height: 16px; }
+
 
 h1 { font-size: 15px; font-weight: 700; flex: 1; letter-spacing: -.01em; }
 
@@ -100,8 +92,12 @@ h1 { font-size: 15px; font-weight: 700; flex: 1; letter-spacing: -.01em; }
   transition: all .15s;
   user-select: none;
   white-space: nowrap;
+  font-family: inherit;
 }
 .pill:hover { color: var(--text); border-color: var(--border2); }
+.platform-icon { width: 18px; height: 18px; display: block; filter: invert(1); flex-shrink: 0; }
+.pill:not(.cached):not(.active) .platform-icon { opacity: .6; }
+.pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* "All" pill */
 .pill[data-site="all"].active { color: var(--text); border-color: var(--accent); background: rgba(124,106,247,.14); }
@@ -110,17 +106,12 @@ h1 { font-size: 15px; font-weight: 700; flex: 1; letter-spacing: -.01em; }
 .pill[data-site="claude"]     { --c: var(--claude);     --ca: var(--claude-a); }
 .pill[data-site="gemini"]     { --c: var(--gemini);     --ca: var(--gemini-a); }
 .pill[data-site="perplexity"] { --c: var(--perplexity); --ca: var(--perplexity-a); }
+.pill[data-site="chatgpt"], .pill[data-site="copilot"] {
+  --c: #a99dfb; --ca: rgba(124,106,247,.14);
+}
 
 .pill[data-site]:not([data-site="all"]).cached { color: var(--c); }
 .pill[data-site]:not([data-site="all"]).active  { color: var(--c); border-color: var(--c); background: var(--ca); }
-
-.pill-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: var(--muted);
-  flex-shrink: 0;
-  transition: background .2s;
-}
-.pill.cached .pill-dot { background: var(--c, var(--accent)); }
 
 .pill-count {
   font-size: 11px; opacity: .75;
@@ -179,7 +170,7 @@ h1 { font-size: 15px; font-weight: 700; flex: 1; letter-spacing: -.01em; }
 
 /* ═══ TABLE ══════════════════════════════════════════════ */
 .table-wrap {
-  flex: 1;
+  flex: 1 0 160px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border2) transparent;
@@ -187,7 +178,7 @@ h1 { font-size: 15px; font-weight: 700; flex: 1; letter-spacing: -.01em; }
 .table-wrap::-webkit-scrollbar { width: 5px; }
 .table-wrap::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 4px; }
 
-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+table { width: 100%; min-width: 280px; border-collapse: collapse; table-layout: fixed; }
 
 thead {
   position: sticky; top: 0; z-index: 10;
@@ -207,9 +198,9 @@ th {
 }
 th:hover { color: var(--text); }
 th.sorted { color: var(--text); }
-th:nth-child(1) { width: 104px; }
-th:nth-child(2) { width: auto; }
-th:nth-child(3) { width: 76px; text-align: right; }
+th:nth-child(2) { width: 52px; }
+th:nth-child(3) { width: auto; }
+th:nth-child(4) { width: 76px; text-align: right; }
 
 tbody tr {
   border-bottom: 1px solid var(--border);
@@ -232,10 +223,7 @@ tr[data-site="claude"]     .chip { color:var(--claude);     background:var(--cla
 tr[data-site="gemini"]     .chip { color:var(--gemini);     background:var(--gemini-a); }
 tr[data-site="perplexity"] .chip { color:var(--perplexity); background:var(--perplexity-a); }
 
-.chip-dot { width: 5px; height: 5px; border-radius: 50%; }
-tr[data-site="claude"]     .chip-dot { background:var(--claude); }
-tr[data-site="gemini"]     .chip-dot { background:var(--gemini); }
-tr[data-site="perplexity"] .chip-dot { background:var(--perplexity); }
+.chip .platform-icon { width: 16px; height: 16px; }
 
 .title-td {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -299,49 +287,37 @@ footer {
 }
 
 /* ═══ DISTILLER ══════════════════════════════════════════════════════════════ */
-.distill-bar {
-  display: flex;
-  flex-direction: column;
+.action-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  flex-shrink: 0;
+  align-items: center;
 }
 
-.distill-buttons {
-  display: flex;
-  gap: 8px;
-}
-
-.distill-btn-base {
+.action-button, .tool-row button, .tool-row select {
   display: flex; align-items: center; gap: 7px;
-  padding: 7px 14px;
+  min-height: 34px;
+  padding: 6px 7px;
   border-radius: var(--radius);
   border: 1px solid var(--border2);
   background: var(--surface2);
   color: var(--text);
   font-family: 'Inter', sans-serif;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
-  flex: 1;
-  justify-content: center;
-  transition: all .15s;
 }
-.distill-btn-base:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.distill-btn-base:disabled { opacity: .4; cursor: not-allowed; }
-.distill-btn-base.loading { opacity: .6; cursor: wait; }
-.distill-btn-base svg { width: 13px; height: 13px; flex-shrink: 0; }
-
-#open-btn { border-color: rgba(74,222,128,.35); }
-#open-btn:hover:not(:disabled) { background: rgba(74,222,128,.1); border-color: #4ade80; color: #4ade80; }
-
-#distill-btn  { border-color: rgba(124,106,247,.4); }
-#distill-btn:hover:not(:disabled)  { background: rgba(124,106,247,.1); border-color: var(--accent); color: var(--accent); }
-
-#deepdive-btn { border-color: rgba(91,156,246,.3); }
-#deepdive-btn:hover:not(:disabled) { background: rgba(91,156,246,.1); border-color: var(--gemini); color: var(--gemini); }
+.action-button, .tool-row button {
+  cursor: pointer;
+  justify-content: flex-start;
+  text-align: left;
+  transition: all .15s;
+  white-space: nowrap;
+}
+.action-button { border-color: #71718a; }
+.action-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.action-button:hover:not(:disabled), .tool-row button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.action-button:disabled, .tool-row button:disabled { color: #9c9bb0; cursor: not-allowed; }
+.action-button.loading { cursor: wait; }
 
 .distill-status {
   font-size: 11px;
@@ -355,26 +331,47 @@ footer {
 .distill-status.ok   { color: #4ade80; }
 
 mark { background: rgba(124,106,247,.3); color: inherit; border-radius: 2px; padding: 0 1px; }
+.tools { padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
+.tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+#export-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+#export-options label { min-width: 0; }
+#export-options select { width: 100%; padding-inline: 3px; }
+#export-btn { width: 100%; }
+#selection-count { font-size: 12px; white-space: nowrap; }
+.tool-row label, #batch-status, #delete-summary { font-size: 12px; line-height: 1.5; color: var(--muted2); }
+#batch-status { max-height: 4.5em; overflow-y: auto; }
+.action-button[aria-expanded="true"] { border-color: var(--accent); color: var(--text); }
+#delete-summary { white-space: pre-wrap; color: var(--text); }
+th.select-col { width: 36px; cursor: default; }
+td.select-col { width: 36px; text-align: center; }
+@media (max-width: 320px) {
+  .action-button { font-size: 11px; padding-inline: 4px; }
+  #export-options select { font-size: 10px; font-weight: 500; }
+  #selection-count { font-size: 11px; }
+}
 </style>
 </head>
 <body>
 
 <header>
   <div class="header-top">
-    <div class="logo">
-      <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-      </svg>
-    </div>
+    <img src="icons/icon48.png" style="width:30px;height:30px;border-radius:8px;flex-shrink:0;">
     <h1>AI Chat Navigator</h1>
     <span id="total-badge">—</span>
   </div>
 
   <div class="site-row" id="site-row">
-    <span class="pill active" data-site="all">All</span>
-    <span class="pill" data-site="claude"><span class="pill-dot"></span>Claude</span>
-    <span class="pill" data-site="gemini"><span class="pill-dot"></span>Gemini</span>
-    <span class="pill" data-site="perplexity"><span class="pill-dot"></span>Perplexity</span>
+    <button class="pill active" type="button" data-site="all" aria-pressed="true">All</button>
+    <button class="pill" type="button" data-site="claude" aria-label="Claude" title="Claude" aria-pressed="false"><img class="platform-icon" src="icons/claude.svg" alt=""></button>
+    <button class="pill" type="button" data-site="gemini" aria-label="Gemini" title="Gemini" aria-pressed="false"><img class="platform-icon" src="icons/gemini.svg" alt=""></button>
+    <button class="pill" type="button" data-site="perplexity" aria-label="Perplexity" title="Perplexity" aria-pressed="false"><img class="platform-icon" src="icons/perplexity.svg" alt=""></button>
+    <button class="pill" type="button" data-site="chatgpt" aria-label="ChatGPT" title="ChatGPT" aria-pressed="false"><img class="platform-icon" src="icons/openai.svg" alt=""></button>
+    <button class="pill" type="button" data-site="copilot" aria-label="Copilot (experimental)" title="Copilot (experimental)" aria-pressed="false"><img class="platform-icon" src="icons/copilot.svg" alt=""></button>
   </div>
 </header>
 
@@ -393,28 +390,37 @@ mark { background: rgba(124,106,247,.3); color: inherit; border-radius: 2px; pad
   </button>
 </div>
 
-<div class="distill-bar">
-  <div class="distill-buttons">
-    <button class="distill-btn-base" id="open-btn" disabled>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/>
-      </svg>
-      Open
-    </button>
-    <button class="distill-btn-base" id="distill-btn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2v-4M9 21H5a2 2 0 0 1-2-2v-4m0 0h18"/>
-      </svg>
-      Quick Distill
-    </button>
-    <button class="distill-btn-base" id="deepdive-btn" disabled>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6M8 11h6"/>
-      </svg>
-      Deep Dive
-    </button>
+<div class="tools">
+  <div class="action-grid">
+    <button class="action-button" id="open-btn" disabled>Open</button>
+    <button class="action-button" id="distill-btn">Quick Distill</button>
+    <button class="action-button" id="deepdive-btn" disabled>Deep Dive</button>
+    <button class="action-button" id="manage-toggle" aria-expanded="false" aria-controls="manage-options">Manage chats</button>
+    <button class="action-button" id="export-toggle" aria-expanded="false" aria-controls="export-options">Export digest</button>
+    <span id="selection-count">0 selected</span>
+    <button class="action-button" id="stop-delete" hidden disabled>Stop</button>
   </div>
   <div class="distill-status info" id="distill-status"></div>
+  <div id="manage-options" hidden>
+    <div class="tool-row">
+      <button id="select-visible">Select visible</button>
+      <button id="clear-selection">Clear</button>
+      <label><input id="include-pinned" type="checkbox"> Include pinned</label>
+      <button id="review-delete">Review deletion</button>
+    </div>
+    <div id="delete-confirm" hidden>
+      <div id="delete-summary"></div>
+      <div class="tool-row"><button id="confirm-delete">Delete these chats</button><button id="cancel-delete">Cancel</button></div>
+    </div>
+  </div>
+  <div id="batch-status" role="status"></div>
+  <div class="tool-row" id="export-options" hidden>
+    <label>Export <select id="export-scope"><option value="all">All cached</option><option value="filtered">Filtered</option><option value="selected">Selected</option></select></label>
+    <label>Mode <select id="export-mode"><option value="index">Fast index</option><option value="summary">Transcript excerpts</option></select></label>
+    <span aria-hidden="true"></span>
+    <label>Format <select id="export-format"><option value="html">Printable HTML</option><option value="md">Markdown</option><option value="txt">Plain text</option></select></label>
+    <button id="export-btn">Export</button>
+  </div>
 </div>
 
 <div class="table-wrap" id="table-wrap"></div>

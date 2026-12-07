@@ -3,20 +3,23 @@
 const SITES = {
   claude:     { name:"Claude",     color:"#d4956a", url:"https://claude.ai",               hosts:["claude.ai"] },
   gemini:     { name:"Gemini",     color:"#5b9cf6", url:"https://gemini.google.com",       hosts:["gemini.google.com"] },
-  perplexity: { name:"Perplexity", color:"#20b8cd", url:"https://www.perplexity.ai",       hosts:["www.perplexity.ai","perplexity.ai"] }
+  perplexity: { name:"Perplexity", color:"#20b8cd", url:"https://www.perplexity.ai",       hosts:["www.perplexity.ai"] },
+  chatgpt:    { name:"ChatGPT", color:"#a99dfb", url:"https://chatgpt.com", hosts:["chatgpt.com"] },
+  copilot:    { name:"Copilot", color:"#a99dfb", url:"https://copilot.com", hosts:["copilot.com","copilot.microsoft.com"] }
 };
 
 function tabMatchesSite(tab, info) {
-  const url = tab.url || "";
-  return info.hosts.some(host => url.includes(host));
+  try { return info.hosts.includes(new URL(tab.url).hostname); }
+  catch { return false; }
 }
 
 
 let cache      = {};
 let openTabs   = {};
 let filterSite = "all";
-let sortCol    = "site";
-let sortDir    = 1;
+let focusedSiteRequest = 0;
+let sortCol    = "age";
+let sortDir    = -1;
 let searchQ    = "";
 
 // Appended to every injected prompt so the user knows the final action.
@@ -29,6 +32,13 @@ let distillState  = "idle";
 
 // Selected chat (for distiller targeting)
 let selectedChat  = null;  // { site, url, title } | null
+const selectedKeys = new Set();
+let visibleRows = [];
+let selectionAnchor = null;
+let batchRunning = false;
+let stopRequested = false;
+let pendingDelete = null;
+const chatKey = chat => `${chat.site}\n${chat.url}`;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // INIT
@@ -59,6 +69,7 @@ async function init() {
     }
     if (changed) {
       render();
+      updateSelection();
       updatePills();
       updateFooter();
     }
@@ -89,7 +100,37 @@ async function init() {
     }
   });
 
+  chrome.tabs.onActivated.addListener(() => syncFocusedSite());
+  chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+    if (change.url && tab.active) syncFocusedSite();
+  });
+  chrome.windows.onFocusChanged.addListener(windowId => {
+    if (windowId !== chrome.windows.WINDOW_ID_NONE) syncFocusedSite();
+  });
+  syncFocusedSite();
   setInterval(refreshOpenTabs, 4000);
+  refreshHistories(true);
+}
+
+function setSiteFilter(site) {
+  if (site === filterSite) return;
+  filterSite = site;
+  if (site !== "all" && selectedChat && selectedChat.site !== site) selectedChat = null;
+  updatePills();
+  render();
+  updateDistillUI();
+}
+
+async function syncFocusedSite() {
+  const request = ++focusedSiteRequest;
+  try {
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (request !== focusedSiteRequest || !tabs[0]) return;
+    const match = Object.entries(SITES).find(([, info]) => tabMatchesSite(tabs[0], info));
+    if (match) setSiteFilter(match[0]);
+  } catch (error) {
+    console.warn("Could not detect the active AI tab:", error.message);
+  }
 }
 
 async function refreshOpenTabs() {
@@ -114,12 +155,17 @@ function updatePills() {
       const total = Object.values(cache).reduce((s,e) => s+(e.chats?.length||0), 0);
       pill.classList.toggle("cached", total > 0);
       pill.classList.toggle("active", filterSite === "all");
+      pill.setAttribute("aria-pressed", String(filterSite === "all"));
       return;
     }
 
     const count = cache[site]?.chats?.length || 0;
     pill.classList.toggle("cached", count > 0);
     pill.classList.toggle("active", filterSite === site);
+    pill.setAttribute("aria-pressed", String(filterSite === site));
+    const name = SITES[site].name + (site === "copilot" ? " (experimental)" : "");
+    pill.setAttribute("aria-label", `${name}${count ? `, ${count} chats` : ""}`);
+    pill.title = `${name}${count ? ` — ${count} chats` : ""}`;
 
     let bubble = pill.querySelector(".pill-count");
     if (count > 0) {
@@ -151,6 +197,7 @@ function render() {
         site,
         title: chat.title,
         url: chat.url,
+        pinned: chat.pinned,
         occurredAt: chat.occurredAt || null,
         scrapedAt: entry.scrapedAt || null
       })
@@ -170,8 +217,8 @@ function render() {
   }
 
   rows.sort((a, b) => {
-    const ta = a.occurredAt || a.scrapedAt || 0;
-    const tb = b.occurredAt || b.scrapedAt || 0;
+    const ta = a.occurredAt || 0;
+    const tb = b.occurredAt || 0;
 
     const va =
       sortCol === "site"  ? SITES[a.site].name :
@@ -185,6 +232,7 @@ function render() {
 
     return va < vb ? -sortDir : va > vb ? sortDir : 0;
   });
+  visibleRows = rows;
 
   const totalBadge = document.getElementById("total-badge");
   if (totalBadge) {
@@ -202,7 +250,7 @@ function render() {
       <div class="empty">
         <div class="empty-icon">∅</div>
         <div class="empty-title">No matches</div>
-        <div class="empty-sub">Try a different search term or clear the site filter.</div>
+        <div class="empty-sub">Try a different search or choose All. If a site's history is missing, open its history sidebar and press Refresh.</div>
       </div>`;
     return;
   }
@@ -214,21 +262,23 @@ function render() {
     <table>
       <thead>
         <tr>
-          <th class="${sc("site")}"  data-col="site">Site${arrow("site")}</th>
+          <th class="select-col" aria-label="Select"></th>
+          <th class="${sc("site")}"  data-col="site" aria-label="Sort by site">Site</th>
           <th class="${sc("title")}" data-col="title">Title${arrow("title")}</th>
-          <th class="${sc("age")}"   data-col="age">Saved${arrow("age")}</th>
+          <th class="${sc("age")}"   data-col="age" title="Last activity, when provided by the site">Activity${arrow("age")}</th>
         </tr>
       </thead>
       <tbody>
   `;
 
-  rows.forEach(r => {
+  rows.forEach((r, index) => {
     const title = q ? hl(r.title, q) : esc(r.title);
-    const ts = r.occurredAt || r.scrapedAt;
+    const ts = r.occurredAt;
 
     html += `
-      <tr data-site="${r.site}" data-url="${esc(r.url)}">
-        <td><span class="chip"><span class="chip-dot"></span>${SITES[r.site].name}</span></td>
+      <tr data-index="${index}" data-site="${r.site}" data-url="${esc(r.url)}">
+        <td class="select-col"><input type="checkbox" aria-label="Select ${esc(r.title)}" ${selectedKeys.has(chatKey(r)) ? "checked" : ""}></td>
+        <td aria-label="${SITES[r.site].name}" title="${SITES[r.site].name}"><span class="chip"><img class="platform-icon" src="icons/${r.site === "chatgpt" ? "openai" : r.site}.svg" alt=""></span></td>
         <td class="title-td" title="${esc(r.title)}">${title}<span class="open-hint">dbl ↗</span></td>
         <td class="age-td">${ago(ts)}</td>
       </tr>
@@ -240,18 +290,25 @@ function render() {
 
   wrap.querySelectorAll("tbody tr").forEach(tr => {
     // Re-apply selection highlight after re-render
-    if (selectedChat && tr.dataset.url === selectedChat.url) {
+    if (selectedKeys.has(chatKey(visibleRows[Number(tr.dataset.index)]))) {
       tr.classList.add("selected");
     }
-    tr.addEventListener("click", () => {
-      // Single click — select the row for distilling
-      wrap.querySelectorAll("tbody tr.selected").forEach(r => r.classList.remove("selected"));
-      tr.classList.add("selected");
-      selectedChat = {
-        site: tr.dataset.site,
-        url:  tr.dataset.url,
-        title: tr.querySelector(".title-td")?.textContent?.replace("↗","").trim() || ""
-      };
+    tr.addEventListener("click", event => {
+      if (event.detail > 1) return;
+      const index = Number(tr.dataset.index);
+      const chat = visibleRows[index];
+      const key = chatKey(chat);
+      const select = !selectedKeys.has(key);
+      const anchorIndex = visibleRows.findIndex(row => chatKey(row) === selectionAnchor);
+      const start = event.shiftKey && anchorIndex >= 0 ? Math.min(anchorIndex, index) : index;
+      const end = event.shiftKey && anchorIndex >= 0 ? Math.max(anchorIndex, index) : index;
+      for (let i = start; i <= end; i++) {
+        if (select) selectedKeys.add(chatKey(visibleRows[i]));
+        else selectedKeys.delete(chatKey(visibleRows[i]));
+      }
+      selectionAnchor = key;
+      selectedChat = chat;
+      updateSelection();
       updateDistillUI();
     });
     tr.addEventListener("dblclick", () => {
@@ -333,12 +390,237 @@ function updateFooter() {
       : `${total} chats saved locally · ${parts.join(" · ")}`;
 }
 
+function updateSelection() {
+  document.querySelectorAll("#table-wrap tbody tr").forEach(tr => {
+    const row = visibleRows[Number(tr.dataset.index)];
+    const selected = row && selectedKeys.has(chatKey(row));
+    tr.classList.toggle("selected", !!selected);
+    tr.querySelector('input[type="checkbox"]').checked = !!selected;
+  });
+  document.getElementById("selection-count").textContent = `${selectedKeys.size} selected`;
+  pendingDelete = null;
+  document.getElementById("delete-confirm").hidden = true;
+}
+
+function allChats() {
+  return Object.entries(cache).flatMap(([site, entry]) =>
+    (entry.chats || []).map(chat => ({ ...chat, site, scrapedAt: entry.scrapedAt }))
+  );
+}
+
+function selectedChats() {
+  return allChats().filter(chat => selectedKeys.has(chatKey(chat)));
+}
+
+function setBatchStatus(message) {
+  document.getElementById("batch-status").textContent = message;
+}
+
+async function siteTab(site) {
+  await refreshOpenTabs();
+  if (openTabs[site]) return openTabs[site];
+  const tab = await chrome.tabs.create({ url: SITES[site].url, active: true });
+  if (!await waitTabComplete(tab.id)) throw new Error(`Timed out opening ${SITES[site].name}.`);
+  await refreshOpenTabs();
+  return tab.id;
+}
+
+async function runDeletion(chats, includePinned) {
+  batchRunning = true;
+  stopRequested = false;
+  document.getElementById("stop-delete").disabled = false;
+  document.getElementById("stop-delete").hidden = false;
+  document.getElementById("review-delete").disabled = true;
+  let succeeded = 0;
+  let failure = "";
+  const usedTabs = new Set();
+  try {
+    for (const chat of chats) {
+      if (stopRequested) break;
+      setBatchStatus(`Deleting ${succeeded + 1} of ${chats.length}: ${chat.title}`);
+      const tabId = await siteTab(chat.site);
+      usedTabs.add(tabId);
+      if (stopRequested) break;
+      const result = await chrome.runtime.sendMessage({ type: "DELETE_CHAT", tabId, chat, includePinned });
+      if (!result?.ok) {
+        failure = `${chat.title}: ${result?.error || "No deletion response"}`;
+        break;
+      }
+      succeeded++;
+      selectedKeys.delete(chatKey(chat));
+      const key = `chats_${chat.site}`;
+      const stored = await chrome.storage.local.get(key);
+      if (stored[key]) {
+        await chrome.storage.local.set({
+          [key]: { ...stored[key], chats: stored[key].chats.filter(item => item.url !== chat.url) }
+        });
+      }
+      updateSelection();
+      if (!stopRequested) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } catch (error) {
+    failure = error.message;
+  } finally {
+    for (const tabId of usedTabs) {
+      try { await chrome.runtime.sendMessage({ type: "SCRAPE_TAB", tabId }); }
+      catch (error) { failure += ` Refresh failed: ${error.message}`; }
+    }
+    batchRunning = false;
+    document.getElementById("stop-delete").disabled = true;
+    document.getElementById("stop-delete").hidden = true;
+    document.getElementById("review-delete").disabled = false;
+    setBatchStatus(`${succeeded} deleted; ${chats.length - succeeded} not completed.${stopRequested ? " Stopped." : ""}${failure ? ` Paused: ${failure}` : ""}`);
+  }
+}
+
+for (const name of ["manage", "export"]) {
+  const button = document.getElementById(`${name}-toggle`);
+  button.addEventListener("click", () => {
+    const panel = document.getElementById(`${name}-options`);
+    const open = panel.hidden;
+    for (const other of ["manage", "export"]) {
+      document.getElementById(`${other}-options`).hidden = true;
+      document.getElementById(`${other}-toggle`).setAttribute("aria-expanded", "false");
+    }
+    panel.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+  });
+}
+
+document.getElementById("select-visible").addEventListener("click", () => {
+  visibleRows.forEach(row => selectedKeys.add(chatKey(row)));
+  updateSelection();
+});
+document.getElementById("clear-selection").addEventListener("click", () => {
+  selectedKeys.clear();
+  updateSelection();
+});
+document.getElementById("include-pinned").addEventListener("change", updateSelection);
+document.getElementById("review-delete").addEventListener("click", () => {
+  if (batchRunning) return;
+  const chats = selectedChats();
+  if (!chats.length) return setBatchStatus("Select chats to delete first.");
+  const counts = {};
+  chats.forEach(chat => { counts[chat.site] = (counts[chat.site] || 0) + 1; });
+  const includePinned = document.getElementById("include-pinned").checked;
+  pendingDelete = { chats, includePinned };
+  document.getElementById("delete-summary").textContent =
+    `Permanently delete up to ${chats.length} chats? ${Object.entries(counts).map(([site, count]) => `${SITES[site].name}: ${count}`).join(", ")}\n` +
+    `${chats.slice(0, 5).map(chat => `• ${chat.title}`).join("\n")}${chats.length > 5 ? "\n…" : ""}\n` +
+    (includePinned ? "Pinned chats included." : "Pinned chats protected.");
+  document.getElementById("delete-confirm").hidden = false;
+});
+document.getElementById("cancel-delete").addEventListener("click", updateSelection);
+document.getElementById("confirm-delete").addEventListener("click", () => {
+  if (!pendingDelete || batchRunning) return;
+  const { chats, includePinned } = pendingDelete;
+  pendingDelete = null;
+  document.getElementById("delete-confirm").hidden = true;
+  runDeletion(chats, includePinned);
+});
+document.getElementById("stop-delete").addEventListener("click", () => {
+  stopRequested = true;
+  setBatchStatus("Stopping after the current chat.");
+});
+
+async function excerptFor(chat) {
+  const key = `summaries_${chat.site}`;
+  const saved = await chrome.storage.local.get(key);
+  if (saved[key]?.[chat.url]) return saved[key][chat.url];
+  if (!DISTILL_SITES.includes(chat.site)) return "Title only — transcript unavailable";
+  let tab;
+  let created = false;
+  try {
+    const existing = (await chrome.tabs.query({})).find(t => t.url?.split("?")[0] === chat.url.split("?")[0]);
+    tab = existing || await chrome.tabs.create({ url: chat.url, active: false });
+    created = !existing;
+    if (!existing && !await waitTabComplete(tab.id)) throw new Error("Chat load timed out");
+    if (!existing) await new Promise(resolve => setTimeout(resolve, 1800));
+    const result = await chrome.runtime.sendMessage({ type: "GET_TRANSCRIPT", tabId: tab.id });
+    if (!result?.ok) return "Title only — transcript unavailable";
+    const assistant = result.transcript.split("\n\n").find(turn => turn.startsWith("Assistant: "));
+    const text = (assistant || result.transcript.split("\n\n")[0]).replace(/^(Assistant|Human):\s*/, "");
+    const excerpt = text.match(/^.{1,300}?(?:[.!?](?:\s|$)|$)/)?.[0]?.trim() || text.slice(0, 300);
+    const latest = await chrome.storage.local.get(key);
+    await chrome.storage.local.set({ [key]: { ...latest[key], [chat.url]: excerpt } });
+    return excerpt;
+  } catch (error) {
+    console.warn(`Transcript unavailable for ${chat.site}:`, error.message);
+    return "Title only — transcript unavailable";
+  } finally {
+    if (created && tab) {
+      try {
+        const current = await chrome.tabs.get(tab.id);
+        if (!current.active && current.url?.split("?")[0] === chat.url.split("?")[0]) {
+          await chrome.tabs.remove(tab.id);
+        }
+      } catch (error) {
+        console.warn("Could not close the export tab:", error.message);
+      }
+    }
+  }
+}
+
+async function exportDigest() {
+  const scope = document.getElementById("export-scope").value;
+  const chats = scope === "selected" ? selectedChats() : scope === "filtered" ? visibleRows.slice() : allChats();
+  if (!chats.length) return setBatchStatus("No chats in the selected export scope.");
+  const button = document.getElementById("export-btn");
+  button.disabled = true;
+  try {
+    const rich = document.getElementById("export-mode").value === "summary";
+    const entries = [];
+    for (const chat of chats) {
+      setBatchStatus(`Preparing export ${entries.length + 1} of ${chats.length}…`);
+      entries.push({
+        title: chat.title, site: SITES[chat.site].name, url: chat.url,
+        date: chat.occurredAt || chat.scrapedAt || null,
+        summary: rich ? await excerptFor(chat) : ""
+      });
+    }
+    const format = document.getElementById("export-format").value;
+    if (format === "html") {
+      const id = crypto.randomUUID();
+      const key = `report_${id}`;
+      await chrome.storage.session.set({ [key]: entries });
+      try {
+        await chrome.tabs.create({ url: chrome.runtime.getURL(`report.html?id=${id}`) });
+      } catch (error) {
+        await chrome.storage.session.remove(key);
+        throw error;
+      }
+    } else {
+      const lines = entries.map(entry => {
+        const title = entry.title.replace(/[\r\n]+/g, " ");
+        const date = entry.date ? new Date(entry.date).toLocaleString() : "Date unavailable";
+        const heading = `${entry.site} | ${title} | ${date}`;
+        return format === "md"
+          ? `## ${heading}\n\n${entry.url}\n${entry.summary ? `\n${entry.summary}\n` : ""}`
+          : `${heading}\n${entry.url}${entry.summary ? `\n${entry.summary}` : ""}`;
+      });
+      const blob = new Blob([lines.join("\n\n")], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ai-chat-digest.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+    setBatchStatus(`Export prepared: ${entries.length} chats.`);
+  } catch (error) {
+    setBatchStatus(`Export failed: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+document.getElementById("export-btn").addEventListener("click", exportDigest);
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CHAT DISTILLER
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Platforms that support distillation (must have transcript scraper in content.js)
-const DISTILL_SITES = ["claude", "gemini"];
+const DISTILL_SITES = ["claude", "gemini", "perplexity", "chatgpt"];
 
 const TIER1_PROMPT_TEMPLATE = transcript => `You are a precise summarizer. A user wants a Quick Distill of a conversation they just had.
 
@@ -375,9 +657,11 @@ function getActiveDistillTab() {
 function waitTabComplete(tabId, timeout = 15000) {
   return new Promise(resolve => {
     let done = false;
+    let timer;
     const finish = ok => {
       if (done) return;
       done = true;
+      clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(listener);
       resolve(ok);
     };
@@ -385,10 +669,10 @@ function waitTabComplete(tabId, timeout = 15000) {
       if (id === tabId && info.status === "complete") finish(true);
     };
     chrome.tabs.onUpdated.addListener(listener);
+    timer = setTimeout(() => finish(false), timeout);
     chrome.tabs.get(tabId, t => {
       if (!chrome.runtime.lastError && t && t.status === "complete") finish(true);
     });
-    setTimeout(() => finish(false), timeout);
   });
 }
 
@@ -403,7 +687,7 @@ async function ensureChatTab(chat) {
     if (tab && sameUrl(tab.url, chat.url)) return existing;
   }
   const tab = await chrome.tabs.create({ url: chat.url, active: true });
-  await waitTabComplete(tab.id);
+  if (!await waitTabComplete(tab.id)) throw new Error("Chat load timed out.");
   // Give the content script a moment to render/read the conversation DOM.
   await new Promise(r => setTimeout(r, 1800));
   await refreshOpenTabs();
@@ -428,65 +712,44 @@ async function distill() {
     return;
   }
   if (!DISTILL_SITES.includes(selectedChat.site)) {
-    setDistillStatus(`Distill only works on Claude and Gemini chats.`, "warn");
+    setDistillStatus(`Transcript extraction is not supported on ${SITES[selectedChat.site].name}.`, "warn");
     return;
   }
 
+  const chat = selectedChat;
   distillState = "scraping";
-  distillSite  = selectedChat.site;
+  distillSite  = chat.site;
   distillTabId = null;
   updateDistillUI();
-  setDistillStatus(`Opening "${selectedChat.title}"…`);
+  setDistillStatus(`Opening "${chat.title}"…`);
 
-  // Step 0: ensure the selected chat is loaded in a tab (auto-open if needed).
-  const tabId = await ensureChatTab(selectedChat);
-  if (!tabId) {
+  try {
+    const tabId = await ensureChatTab(chat);
+    setDistillStatus(`Reading "${chat.title}"…`);
+    const resp = await chrome.runtime.sendMessage({ type: "GET_TRANSCRIPT", tabId });
+    if (!resp?.ok) throw new Error(resp?.error || "Could not read conversation. Make sure a chat is open.");
+
+    const prompt = TIER1_PROMPT_TEMPLATE(resp.transcript);
+    setDistillStatus(`Got ${resp.turnCount} turns — opening new tab…`);
+    distillState = "opening";
+    updateDistillUI();
+    await chrome.storage.local.set({
+      pending_distill: { prompt, platform: chat.site, ts: Date.now() }
+    });
+    let tab;
+    try {
+      tab = await chrome.tabs.create({ url: SITES[chat.site].url, active: true });
+    } catch (error) {
+      await chrome.storage.local.remove("pending_distill");
+      throw error;
+    }
+    distillTabId = tab.id;
+    setDistillStatus("Tab opened — waiting for injection…");
+  } catch (error) {
     distillState = "failed";
     updateDistillUI();
-    setDistillStatus("Could not open the chat to read it.", "warn");
-    return;
+    setDistillStatus(`Quick Distill failed: ${error.message}`, "warn");
   }
-  setDistillStatus(`Reading "${selectedChat.title}"…`);
-
-  // Step 1: get transcript from the chat tab
-  chrome.runtime.sendMessage(
-    { type: "GET_TRANSCRIPT", tabId },
-    async resp => {
-      if (chrome.runtime.lastError || !resp?.ok) {
-        distillState = "failed";
-        updateDistillUI();
-        setDistillStatus(
-          resp?.error || "Could not read conversation. Make sure a chat is open.",
-          "warn"
-        );
-        return;
-      }
-
-      // Step 2: assemble prompt
-      const prompt = TIER1_PROMPT_TEMPLATE(resp.transcript);
-      setDistillStatus(`Got ${resp.turnCount} turns — opening new tab…`);
-      distillState = "opening";
-      updateDistillUI();
-
-      // Step 3: write pending_distill BEFORE opening the tab
-      // (content script checks storage on load)
-      await chrome.storage.local.set({
-        pending_distill: {
-          prompt,
-          platform: distillSite,
-          ts: Date.now()
-        }
-      });
-
-      // Step 4: open new tab on the same platform
-      const platformUrl = SITES[distillSite].url;
-      chrome.tabs.create({ url: platformUrl, active: true }, tab => {
-        distillTabId = tab.id;
-        setDistillStatus("Tab opened — waiting for injection…");
-        // distillState stays "opening" until distill_inject_result fires
-      });
-    }
-  );
 }
 
 async function deepDive() {
@@ -513,7 +776,9 @@ async function deepDive() {
         );
         return;
       }
-      setDistillStatus("Deep Dive prompt sent.");
+      distillState = "injected";
+      updateDistillUI();
+      setDistillStatus("Deep Dive prompt ready — press Enter or click Send.");
     }
   );
 }
@@ -580,33 +845,47 @@ document.getElementById("search").addEventListener("input", e => {
 document.getElementById("site-row").addEventListener("click", e => {
   const pill = e.target.closest(".pill[data-site]");
   if (!pill) return;
-  filterSite = pill.dataset.site;
-  updatePills();
-  render();
+  focusedSiteRequest++;
+  setSiteFilter(pill.dataset.site);
 });
 
-document.getElementById("refresh-btn").addEventListener("click", async () => {
+async function refreshHistories(silentIfNoTabs = false) {
   const btn = document.getElementById("refresh-btn");
+  if (btn.disabled) return;
+  btn.disabled = true;
   btn.classList.add("spinning");
-
-  const tabs = await chrome.tabs.query({});
-  const aiTabs = tabs.filter(t =>
-    Object.values(SITES).some(s => tabMatchesSite(t, s))
-  );
-
-  if (aiTabs.length === 0) {
-    const footer = document.getElementById("footer-label");
-    if (footer) footer.textContent = "No AI sites are open — open one and try again";
+  try {
+    const tabs = await chrome.tabs.query({});
+    const aiTabs = Object.values(SITES).map(site =>
+      tabs.filter(tab => tabMatchesSite(tab, site)).sort((a, b) =>
+        Number(!!b.active) - Number(!!a.active) || (b.lastAccessed || 0) - (a.lastAccessed || 0)
+      )[0]
+    ).filter(Boolean);
+    if (!aiTabs.length) {
+      if (!silentIfNoTabs) setBatchStatus("No supported AI site is open. Open a site, then try Refresh.");
+      return;
+    }
+    setBatchStatus("Refreshing open sites…");
+    const results = await Promise.all(aiTabs.map(async tab => {
+      const site = Object.values(SITES).find(info => tabMatchesSite(tab, info));
+      try {
+        const result = await chrome.runtime.sendMessage({ type: "SCRAPE_TAB", tabId: tab.id });
+        return result?.ok
+          ? `${site.name}: ${result.count} found${result.warning ? `; ${result.warning}` : ""}`
+          : `${site.name}: ${result?.error || "No response; reload the site tab."}`;
+      } catch (error) {
+        return `${site.name}: ${error.message}`;
+      }
+    }));
+    setBatchStatus(results.join(" · "));
+  } catch (error) {
+    setBatchStatus(`Refresh failed: ${error.message}`);
+  } finally {
     btn.classList.remove("spinning");
-    return;
+    btn.disabled = false;
   }
-
-  aiTabs.forEach(tab =>
-    chrome.runtime.sendMessage({ type: "SCRAPE_TAB", tabId: tab.id })
-  );
-
-  setTimeout(() => btn.classList.remove("spinning"), 4000);
-});
+}
+document.getElementById("refresh-btn").addEventListener("click", () => refreshHistories());
 
 
 // ─────────────────────────────────────────────────────────────────────────────

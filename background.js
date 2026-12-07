@@ -36,10 +36,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: chrome.runtime.lastError?.message || "Could not inject content script" });
         return;
       }
-      chrome.scripting.executeScript({
-        target: { tabId: msg.tabId },
-        func: () => window.dispatchEvent(new CustomEvent("AI_NAV_SCRAPE"))
-      }, () => sendResponse({ ok: !chrome.runtime.lastError }));
+      chrome.tabs.sendMessage(msg.tabId, { type: "SCRAPE_NOW" }, resp => {
+        sendResponse(resp || { ok: false, error: chrome.runtime.lastError?.message || "Reload the site tab after updating the extension." });
+      });
     });
     return true;
   }
@@ -50,6 +49,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
       chrome.tabs.sendMessage(msg.tabId, { type: "GET_TRANSCRIPT" }, resp => {
+        sendResponse(resp || { ok: false, error: chrome.runtime.lastError?.message || "No response" });
+      });
+    });
+    return true;
+  }
+  if (msg.type === "DELETE_CHAT") {
+    ensureContentScript(msg.tabId, ok => {
+      if (!ok) {
+        sendResponse({ ok: false, error: "Could not reach content script" });
+        return;
+      }
+      chrome.tabs.sendMessage(msg.tabId, {
+        type: "DELETE_CHAT", chat: msg.chat, includePinned: msg.includePinned
+      }, resp => {
         sendResponse(resp || { ok: false, error: chrome.runtime.lastError?.message || "No response" });
       });
     });

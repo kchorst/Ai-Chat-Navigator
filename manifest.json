@@ -1,13 +1,16 @@
 {
   "manifest_version": 3,
   "name": "AI Chat Navigator",
-  "version": "14.0.0",
-  "description": "Persistent side panel — cached chat history from Claude, Gemini, and Perplexity. Chat Distiller included.",
+  "version": "15.0.0",
+  "description": "A local side panel for browsing, exporting and managing AI chat history.",
   "permissions": ["activeTab", "scripting", "storage", "tabs", "sidePanel"],
   "host_permissions": [
     "https://claude.ai/*",
     "https://gemini.google.com/*",
-    "https://www.perplexity.ai/*"
+    "https://www.perplexity.ai/*",
+    "https://chatgpt.com/*",
+    "https://copilot.microsoft.com/*",
+    "https://copilot.com/*"
   ],
   "action": { "default_title": "Open AI Chat Navigator" },
   "side_panel": { "default_path": "panel.html" },
@@ -16,7 +19,10 @@
     "matches": [
       "https://claude.ai/*",
       "https://gemini.google.com/*",
-      "https://www.perplexity.ai/*"
+      "https://www.perplexity.ai/*",
+      "https://chatgpt.com/*",
+      "https://copilot.microsoft.com/*",
+      "https://copilot.com/*"
     ],
     "js": ["content.js"],
     "run_at": "document_idle"
